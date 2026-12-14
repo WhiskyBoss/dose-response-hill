@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>劑量反應 Hill 曲線 Dose-Response Hill Curve</title>
+<style>
+:root{--bg:#0e1a14;--card:#16241b;--card2:#1d3023;--ink:#eaf5ec;--mut:#9db8a6;--acc:#7ee08a;--acc2:#ffd166;--bad:#ff8a80;--warn:#ffd166;--line:#2b4534}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:22px 16px 6px;max-width:1080px;margin:auto}
+h1{margin:0;font-size:1.55rem}h1 .en{color:var(--acc);font-size:1rem;display:block;letter-spacing:.04em}
+.sub{color:var(--mut);margin:.4em 0 0;font-size:.92rem}
+.banner{max-width:1080px;margin:12px auto 0;padding:0 16px}
+.banner div{background:#3a2b12;border:1px solid var(--warn);color:#ffe9b8;border-radius:12px;padding:10px 14px;font-size:.9rem}
+main{max-width:1080px;margin:auto;padding:14px 16px 30px;display:grid;gap:14px}
+@media(min-width:860px){main{grid-template-columns:1fr 1fr}.wide{grid-column:1/-1}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{margin:0 0 10px;font-size:1.05rem;color:var(--acc)}
+canvas{width:100%;height:auto;display:block;background:#0a140e;border-radius:10px}
+button{background:var(--acc);color:#0c2412;border:0;border-radius:9px;padding:9px 14px;font-weight:700;cursor:pointer;font-size:.92rem}
+button.ghost{background:var(--card2);color:var(--ink);border:1px solid var(--line)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.seg{display:flex;gap:8px}.seg button{flex:1;background:var(--card2);color:var(--mut);border:1px solid var(--line)}
+.seg button.on{background:var(--acc);color:#0c2412;border-color:var(--acc)}
+.ctl{margin:10px 0}.ctl label{display:flex;justify-content:space-between;font-size:.88rem;color:var(--mut)}
+.ctl label b{color:var(--ink);font-family:ui-monospace,monospace}
+input[type=range]{width:100%;accent-color:var(--acc)}
+input[type=number]{background:#0a140e;color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:6px 8px;width:110px}
+table{width:100%;border-collapse:collapse;font-size:.9rem}td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--mut)}td.num{font-family:ui-monospace,monospace}
+.stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}
+.stat div b{display:block;font-size:1.18rem;color:var(--acc2);font-family:ui-monospace,monospace}
+.stat div span{color:var(--mut);font-size:.78rem}
+.eq{font-family:ui-monospace,monospace;background:#0a140e;border-radius:8px;padding:10px 12px;font-size:.86rem;overflow-x:auto;white-space:nowrap}
+footer{max-width:1080px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:.82rem}
+.legend{font-size:.8rem;color:var(--mut);display:flex;flex-wrap:wrap;gap:12px;margin-top:8px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<header>
+<h1>📈 劑量反應 Hill 曲線<span class="en">DOSE-RESPONSE HILL CURVE</span></h1>
+<p class="sub">以 Levenberg–Marquardt 非線性最小平方法擬合四參數 logistic（4PL）曲線，估計 EC<sub>50</sub>、E<sub>max</sub>、Hill 斜率與上下漸近線，並由 Jacobian 共變異矩陣給出標準誤與 95% 信賴區間。資料為示意藥物的模擬量測值。</p>
+</header>
+<div class="banner"><div>⚠️ <b>非醫療建議：</b>示意藥物 A／B／C 均為虛構，資料由程式依已知真值加雜訊產生，不對應任何真實藥物或劑量，不可作為用藥或醫療判斷依據。</div></div>
+<main>
+<section class="card">
+<h2>模擬資料</h2>
+<div class="seg" id="presetSeg">
+<button data-preset="A" class="on">示意藥物 A</button>
+<button data-preset="B">示意藥物 B</button>
+<button data-preset="C">示意藥物 C</button>
+</div>
+<div class="ctl"><label>量測雜訊 σ <b id="vNoise"></b></label><input type="range" id="inNoise" min="0" max="12" step="0.5" value="4"></div>
+<div class="ctl"><label>每劑量重複數 <b id="vRep"></b></label><input type="range" id="inRep" min="1" max="6" step="1" value="3"></div>
+<div class="row">
+<button id="btnRegen">🎲 重新產生資料並擬合</button>
+<button id="btnClean" class="ghost">無雜訊（驗證收斂）</button>
+</div>
+<div class="eq">y = Bottom + (Top − Bottom) / (1 + (EC<sub>50</sub>/x)<sup>Hill</sup>)</div>
+<p class="sub" style="font-size:.86rem" id="truthNote"></p>
+<h2 style="margin-top:16px">反推劑量</h2>
+<div class="row"><label style="color:var(--mut);font-size:.9rem">目標反應</label>
+<input type="number" id="targetY" value="50" step="1"><span style="color:var(--mut)">→ 劑量</span><b id="doseOut" style="font-family:ui-monospace,monospace;color:var(--acc2)">—</b></div>
+</section>
+
+<section class="card">
+<h2>擬合結果（Levenberg–Marquardt）</h2>
+<div class="stat" id="stats"></div>
+<div id="paramTable" style="margin-top:12px"></div>
+</section>
+
+<section class="card wide">
+<h2>劑量–反應曲線與 95% 信賴帶</h2>
+<canvas id="cv" width="980" height="520"></canvas>
+<div class="legend"><span><span class="dot" style="background:#ffd166"></span>模擬量測點</span><span><span class="dot" style="background:#7ee08a"></span>LM 擬合曲線</span><span><span class="dot" style="background:rgba(126,224,138,.35)"></span>95% 信賴帶（delta 法）</span><span>虛線 = EC<sub>50</sub></span></div>
+</section>
+
+<section class="card wide">
+<h2>殘差</h2>
+<canvas id="cvRes" width="980" height="260"></canvas>
+</section>
+</main>
+<footer>
+<p><b>免責聲明：</b>本網站為非營利教育用途之教學模型；示意藥物與資料皆為虛構模擬，信賴區間採漸近常態近似（delta 法），僅供理解非線性迴歸與 Hill 曲線概念，<b>非醫療建議</b>，不可用於任何臨床、藥理或用藥決策。</p>
+</footer>
+<script>
+"use strict";
+/* Four-parameter logistic. Parameter vector p=[bottom, top, log10EC50, hill].
+   Fitting in log10(EC50) keeps EC50 positive and improves conditioning. */
+function hillModel(x,p){
+  const bottom=p[0],top=p[1],logEC50=p[2],hill=p[3];
+  const t=Math.pow(10,(logEC50-Math.log10(x))*hill);
+  return bottom+(top-bottom)/(1+t);
+}
+function createRng(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function gauss(rng){let u=0,v=0;while(!u)u=rng();while(!v)v=rng();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+
+const PRESETS={
+  A:{label:"示意藥物 A",truth:[2,98,-6.0,1.0],note:"標準型：Hill 斜率 1，EC₅₀ = 1 µM。"},
+  B:{label:"示意藥物 B",truth:[5,72,-7.3,1.8],note:"部分致效＋陡峭曲線：E_max 較低、Hill 斜率 1.8、效價較高。"},
+  C:{label:"示意藥物 C",truth:[0,100,-5.2,0.6],note:"淺斜率：Hill 斜率 0.6，EC₅₀ 的信賴區間通常較寬。"}
+};
+function generateData(presetKey,noise,reps,seed){
+  const truth=PRESETS[presetKey].truth,rng=createRng(seed);
+  const doses=[];for(let i=0;i<10;i++)doses.push(Math.pow(10,-9+0.55*i));
+  const data=[];
+  for(const x of doses)for(let r=0;r<reps;r++)
+    data.push({x,y:hillModel(x,truth)+(noise>0?gauss(rng)*noise:0)});
+  return{data,truth:truth.slice()};
+}
+/* --- small dense linear algebra (4x4) --- */
+function solveLinear(A,b){
+  const n=b.length,M=A.map((row,i)=>row.concat([b[i]]));
+  for(let c=0;c<n;c++){
+    let piv=c;for(let r=c+1;r<n;r++)if(Math.abs(M[r][c])>Math.abs(M[piv][c]))piv=r;
+    if(Math.abs(M[piv][c])<1e-14)return null;
+    [M[c],M[piv]]=[M[piv],M[c]];
+    for(let r=0;r<n;r++){if(r===c)continue;const f=M[r][c]/M[c][c];
+      for(let k=c;k<=n;k++)M[r][k]-=f*M[c][k];}
+  }
+  return M.map((row,i)=>row[n]/row[i]);
+}
+function invertMatrix(A){
+  const n=A.length,cols=[];
+  for(let i=0;i<n;i++){const e=new Array(n).fill(0);e[i]=1;
+    const col=solveLinear(A,e);if(!col)return null;cols.push(col);}
+  return A.map((_,r)=>cols.map(c=>c[r]));
+}
+function jacobian(data,p){
+  return data.map(d=>{
+    const row=[];
+    for(let j=0;j<4;j++){
+      const h=Math.max(1e-6,Math.abs(p[j])*1e-6);
+      const pp=p.slice();pp[j]+=h;
+      const pm=p.slice();pm[j]-=h;
+      row.push((hillModel(d.x,pp)-hillModel(d.x,pm))/(2*h));
+    }
+    return row;
+  });
+}
+function sse(data,p){let s=0;for(const d of data){const r=d.y-hillModel(d.x,p);s+=r*r;}return s;}
+function initialGuess(data){
+  const ys=data.map(d=>d.y),xs=data.map(d=>d.x);
+  const bottom=Math.min.apply(null,ys),top=Math.max.apply(null,ys);
+  const mid=(bottom+top)/2;
+  let best=xs[0],bd=1e99;
+  data.forEach(d=>{const dd=Math.abs(d.y-mid);if(dd<bd){bd=dd;best=d.x;}});
+  return[bottom,top,Math.log10(best),1];
+}
+/* Levenberg-Marquardt: (JᵀJ + λ·diag(JᵀJ)) δ = Jᵀr, λ adapts up/down. */
+function fitHill(data,p0,opts){
+  opts=opts||{};
+  let p=(p0||initialGuess(data)).slice();
+  let lambda=opts.lambda0||1e-3,cur=sse(data,p),iter=0,converged=false;
+  const maxIter=opts.maxIter||200;
+  for(iter=0;iter<maxIter;iter++){
+    const J=jacobian(data,p);
+    const r=data.map(d=>d.y-hillModel(d.x,p));
+    const JtJ=Array.from({length:4},()=>new Array(4).fill(0));
+    const Jtr=new Array(4).fill(0);
+    for(let i=0;i<data.length;i++)for(let a=0;a<4;a++){
+      Jtr[a]+=J[i][a]*r[i];
+      for(let b=0;b<4;b++)JtJ[a][b]+=J[i][a]*J[i][b];
+    }
+    let accepted=false;
+    for(let inner=0;inner<50;inner++){
+      const A=JtJ.map((row,a)=>row.map((v,b)=>v+(a===b?lambda*Math.max(JtJ[a][a],1e-12):0)));
+      const delta=solveLinear(A,Jtr);
+      if(!delta){lambda*=10;continue;}
+      const pNew=p.map((v,i)=>v+delta[i]);
+      if(!pNew.every(isFinite)){lambda*=10;continue;}
+      const sNew=sse(data,pNew);
+      if(sNew<cur){
+        const rel=(cur-sNew)/Math.max(cur,1e-300);
+        p=pNew;cur=sNew;lambda=Math.max(lambda/5,1e-12);accepted=true;
+        if(rel<1e-12)converged=true;
+        break;
+      }else{
+        lambda*=8;
+        if(lambda>1e13)break;
+      }
+    }
+    if(converged||!accepted)break;
+  }
+  /* covariance: s²(JᵀJ)⁻¹ with s²=SSE/(n-4) */
+  const n=data.length,dof=Math.max(n-4,1),s2=cur/dof;
+  const J=jacobian(data,p);
+  const JtJ=Array.from({length:4},()=>new Array(4).fill(0));
+  for(let i=0;i<n;i++)for(let a=0;a<4;a++)for(let b=0;b<4;b++)JtJ[a][b]+=J[i][a]*J[i][b];
+  const inv=invertMatrix(JtJ);
+  const cov=inv?inv.map(row=>row.map(v=>v*s2)):null;
+  const se=cov?cov.map((row,i)=>Math.sqrt(Math.max(row[i],0))):[NaN,NaN,NaN,NaN];
+  const yMean=data.reduce((s,d)=>s+d.y,0)/n;
+  const ssTot=data.reduce((s,d)=>s+(d.y-yMean)**2,0);
+  const ec50=Math.pow(10,p[2]);
+  return{
+    params:p,bottom:p[0],top:p[1],logEC50:p[2],hill:p[3],ec50,
+    emax:p[1]-p[0],sse:cur,rmse:Math.sqrt(cur/n),r2:ssTot>0?1-cur/ssTot:1,
+    se,cov,iterations:iter+1,converged:converged||cur<1e-18,
+    ci95:{
+      bottom:[p[0]-1.96*se[0],p[0]+1.96*se[0]],
+      top:[p[1]-1.96*se[1],p[1]+1.96*se[1]],
+      logEC50:[p[2]-1.96*se[2],p[2]+1.96*se[2]],
+      ec50:[Math.pow(10,p[2]-1.96*se[2]),Math.pow(10,p[2]+1.96*se[2])],
+      hill:[p[3]-1.96*se[3],p[3]+1.96*se[3]]
+    },
+    residuals:data.map(d=>({x:d.x,y:d.y,pred:hillModel(d.x,p),resid:d.y-hillModel(d.x,p)}))
+  };
+}
+/* Delta-method prediction SE at dose x (for the confidence band). */
+function predictSE(x,fit){
+  if(!fit.cov)return 0;
+  const p=fit.params,g=[];
+  for(let j=0;j<4;j++){
+    const h=Math.max(1e-6,Math.abs(p[j])*1e-6);
+    const pp=p.slice();pp[j]+=h;const pm=p.slice();pm[j]-=h;
+    g.push((hillModel(x,pp)-hillModel(x,pm))/(2*h));
+  }
+  let v=0;for(let a=0;a<4;a++)for(let b=0;b<4;b++)v+=g[a]*fit.cov[a][b]*g[b];
+  return Math.sqrt(Math.max(v,0));
+}
+function predictDose(y,fit){ // invert the 4PL
+  const{bottom,top,ec50,hill}=fit;
+  if(y<=Math.min(bottom,top)||y>=Math.max(bottom,top))return NaN;
+  return ec50*Math.pow((y-bottom)/(top-y),1/hill);
+}
+function fmtConc(c){
+  if(!isFinite(c))return"—";
+  if(c>=1e-3)return(c*1e3).toPrecision(3)+" mM";
+  if(c>=1e-6)return(c*1e6).toPrecision(3)+" µM";
+  return(c*1e9).toPrecision(3)+" nM";
+}
+
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+const state={preset:"A",seed:20261214,data:[],fit:null,truth:null};
+function plotSetup(cv,xlab,ylab){
+  if(!cv||!cv.getContext)return null;const ctx=cv.getContext("2d");if(!ctx)return null;
+  const W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  const m={l:60,r:16,t:16,b:44};
+  ctx.strokeStyle="#2b4534";ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(m.l,m.t);ctx.lineTo(m.l,H-m.b);ctx.lineTo(W-m.r,H-m.b);ctx.stroke();
+  ctx.fillStyle="#9db8a6";ctx.font="13px system-ui";ctx.textAlign="center";
+  ctx.fillText(xlab,(m.l+W-m.r)/2,H-8);
+  ctx.save();ctx.translate(17,(m.t+H-m.b)/2);ctx.rotate(-Math.PI/2);ctx.fillText(ylab,0,0);ctx.restore();
+  return{ctx,W,H,m};
+}
+function drawCurve(){
+  const s=plotSetup($("cv"),"log₁₀ 劑量 (M)","反應 (%)");if(!s)return;
+  const{ctx,W,H,m}=s,lo=-9.4,hi=-3.6,yLo=-12,yHi=118;
+  const X=lx=>m.l+(W-m.l-m.r)*(lx-lo)/(hi-lo);
+  const Y=v=>H-m.b-(H-m.t-m.b)*(v-yLo)/(yHi-yLo);
+  ctx.fillStyle="#9db8a6";ctx.font="12px system-ui";ctx.textAlign="center";
+  for(let lx=-9;lx<=-4;lx++)ctx.fillText(lx+"",X(lx),H-m.b+18);
+  ctx.textAlign="right";for(const v of[0,25,50,75,100])ctx.fillText(v+"",m.l-6,Y(v)+4);
+  const fit=state.fit;if(!fit)return;
+  // confidence band
+  ctx.fillStyle="rgba(126,224,138,.22)";ctx.beginPath();
+  const pts=[];
+  for(let i=0;i<=140;i++){const lx=lo+(hi-lo)*i/140,x=Math.pow(10,lx);
+    pts.push([lx,hillModel(x,fit.params),1.96*predictSE(x,fit)]);}
+  pts.forEach((q,i)=>i?ctx.lineTo(X(q[0]),Y(q[1]+q[2])):ctx.moveTo(X(q[0]),Y(q[1]+q[2])));
+  for(let i=pts.length-1;i>=0;i--)ctx.lineTo(X(pts[i][0]),Y(pts[i][1]-pts[i][2]));
+  ctx.closePath();ctx.fill();
+  // fitted curve
+  ctx.strokeStyle="#7ee08a";ctx.lineWidth=2.8;ctx.beginPath();
+  pts.forEach((q,i)=>i?ctx.lineTo(X(q[0]),Y(q[1])):ctx.moveTo(X(q[0]),Y(q[1])));
+  ctx.stroke();
+  // EC50 line
+  ctx.strokeStyle="#ffd166";ctx.setLineDash([6,5]);ctx.lineWidth=1.4;
+  ctx.beginPath();ctx.moveTo(X(fit.logEC50),Y(yLo));ctx.lineTo(X(fit.logEC50),Y((fit.bottom+fit.top)/2));ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle="#ffd166";ctx.font="700 13px system-ui";ctx.textAlign="center";
+  ctx.fillText("EC₅₀",X(fit.logEC50),Y(yLo)-6);
+  // data points
+  ctx.fillStyle="#ffd166";
+  for(const d of state.data){ctx.beginPath();ctx.arc(X(Math.log10(d.x)),Y(d.y),4.5,0,Math.PI*2);ctx.fill();}
+}
+function drawResiduals(){
+  const s=plotSetup($("cvRes"),"log₁₀ 劑量 (M)","殘差");if(!s)return;
+  const{ctx,W,H,m}=s,lo=-9.4,hi=-3.6;
+  const fit=state.fit;if(!fit)return;
+  const maxR=Math.max(4,...fit.residuals.map(r=>Math.abs(r.resid)))*1.15;
+  const X=lx=>m.l+(W-m.l-m.r)*(lx-lo)/(hi-lo);
+  const Y=v=>m.t+(H-m.t-m.b)*(0.5-v/(2*maxR));
+  ctx.strokeStyle="#9db8a6";ctx.setLineDash([5,5]);
+  ctx.beginPath();ctx.moveTo(m.l,Y(0));ctx.lineTo(W-m.r,Y(0));ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle="#9db8a6";ctx.font="12px system-ui";ctx.textAlign="right";
+  ctx.fillText("+"+maxR.toFixed(0),m.l-6,Y(maxR)+4);ctx.fillText("-"+maxR.toFixed(0),m.l-6,Y(-maxR)+4);
+  ctx.fillStyle="#ffd166";
+  for(const r of fit.residuals){ctx.beginPath();ctx.arc(X(Math.log10(r.x)),Y(r.resid),4,0,Math.PI*2);ctx.fill();}
+}
+function run(noiseOverride){
+  const noise=noiseOverride!==undefined?noiseOverride:+$("inNoise").value;
+  const reps=+$("inRep").value;
+  $("vNoise").textContent=noise;$("vRep").textContent=reps;
+  const gen=generateData(state.preset,noise,reps,state.seed);
+  state.data=gen.data;state.truth=gen.truth;
+  const fit=fitHill(state.data);
+  state.fit=fit;
+  const t=state.truth;
+  $("truthNote").textContent=`${PRESETS[state.preset].label}：${PRESETS[state.preset].note}（真值 Bottom=${t[0]}, Top=${t[1]}, EC₅₀=${fmtConc(Math.pow(10,t[2]))}, Hill=${t[3]}；共 ${state.data.length} 個模擬量測點）`;
+  $("stats").innerHTML=`
+    <div><b>${fmtConc(fit.ec50)}</b><span>EC<sub>50</sub></span></div>
+    <div><b>${fit.emax.toFixed(1)}</b><span>E<sub>max</sub>（Top−Bottom）</span></div>
+    <div><b>${fit.hill.toFixed(3)}</b><span>Hill 斜率</span></div>
+    <div><b>${fit.r2.toFixed(4)}</b><span>R²</span></div>
+    <div><b>${fit.rmse.toFixed(2)}</b><span>RMSE</span></div>
+    <div><b>${fit.iterations}</b><span>LM 迭代次數${fit.converged?"（已收斂）":""}</span></div>`;
+  const row=(name,val,se,ci,fmt)=>`<tr><td>${name}</td><td class="num">${fmt(val)}</td><td class="num">± ${fmt(se)}</td><td class="num">[${fmt(ci[0])}, ${fmt(ci[1])}]</td></tr>`;
+  const f2=v=>isFinite(v)?v.toFixed(2):"—";
+  $("paramTable").innerHTML=`<table><tr><th>參數</th><th>估計值</th><th>標準誤</th><th>95% 信賴區間</th></tr>
+    ${row("Bottom（下漸近線）",fit.bottom,fit.se[0],fit.ci95.bottom,f2)}
+    ${row("Top（上漸近線）",fit.top,fit.se[1],fit.ci95.top,f2)}
+    <tr><td>EC<sub>50</sub></td><td class="num">${fmtConc(fit.ec50)}</td><td class="num">log₁₀ ± ${fit.se[2].toFixed(3)}</td><td class="num">[${fmtConc(fit.ci95.ec50[0])}, ${fmtConc(fit.ci95.ec50[1])}]</td></tr>
+    ${row("Hill 斜率",fit.hill,fit.se[3],fit.ci95.hill,v=>isFinite(v)?v.toFixed(3):"—")}
+    </table>`;
+  drawCurve();drawResiduals();updateDose();
+}
+function updateDose(){
+  if(!state.fit)return;
+  const y=+$("targetY").value;
+  $("doseOut").textContent=fmtConc(predictDose(y,state.fit));
+}
+document.querySelectorAll("#presetSeg button").forEach(btn=>{
+  btn.addEventListener("click",()=>{
+    document.querySelectorAll("#presetSeg button").forEach(b=>b.classList.remove("on"));
+    btn.classList.add("on");state.preset=btn.dataset.preset;run();
+  });
+});
+$("btnRegen").addEventListener("click",()=>{state.seed=(Math.random()*1e9)|0;run();});
+$("btnClean").addEventListener("click",()=>run(0));
+$("inNoise").addEventListener("input",()=>run());
+$("inRep").addEventListener("input",()=>run());
+$("targetY").addEventListener("input",updateDose);
+run();
+
+window.__app={hillModel,createRng,PRESETS,generateData,solveLinear,invertMatrix,jacobian,sse,
+  initialGuess,fitHill,predictSE,predictDose,fmtConc,state};
+</script>
+</body>
+</html>
